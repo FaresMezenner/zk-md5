@@ -5,6 +5,7 @@ include "node_modules/circomlib/circuits/comparators.circom";
 include "node_modules/circomlib/circuits/multiplexer.circom";
 
 
+
 template RangeCheck(bits) {
     signal input in;
     // we use Num2Bits because internally it checks if the final result fits within the number of the bits
@@ -223,6 +224,67 @@ template AddPadding(length) {
 }
 
 
+// in this stage, this is just a placeholder for the Combine function
+template Combine() {
+    signal input state[4];
+    signal input currentWord;
+
+    signal output out <== state[0];
+}
+
+
+template IterateLoops() {
+    signal input data[64];
+    signal output out[4];
+
+    var initialState[4] = [
+        1732584193,
+        4023233417,
+        2562383102,
+        271733878
+    ];
+
+    var iterationsIndex[64] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 6, 11, 0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 5, 8, 11, 14, 1, 4, 7, 10, 13, 0, 3, 6, 9, 12, 15, 2, 0, 7, 14, 5, 12, 3, 10, 1, 8, 15, 6, 13, 4, 11, 2, 9];
+
+    signal states[64][4];
+    component combines[64];
+    for (var i = 0; i<64; i++) {
+        if (i == 0) {
+
+            states[i][2] <== initialState[1];
+            states[i][3] <== initialState[2];
+            states[i][0] <== initialState[3];
+        } else {
+            
+            states[i][2] <== states[i-1][1];
+            states[i][3] <== states[i-1][2];
+            states[i][0] <== states[i-1][3];
+        }
+
+        combines[i] = Combine();
+        for (var j = 0; j<4; j++) {
+
+            if (i == 0) {
+
+                combines[i].state[j] <== initialState[j];
+            } else {
+
+                combines[i].state[j] <== states[i-1][j];
+            }
+        }
+        combines[i].currentWord <== data[iterationsIndex[i]];
+        states[i][1] <== combines[i].out;
+
+
+
+    }
+
+    for (var i = 0; i<4; i++) {
+        out[i] <== states[63][i];
+    }
+}
+
+
 
 template MD5(length) {
 
@@ -230,7 +292,7 @@ template MD5(length) {
     assert(length < 56);
 
     signal input in[length];
-    signal output out[64];
+    signal output out[4];
 
     // sanity check on input
     component sanityChecks[length];
@@ -242,14 +304,20 @@ template MD5(length) {
 
     // adding the padding
     component addPadding = AddPadding(length);
-    signal paddedData[64];
     for (var i=0; i<length; i++) {
         addPadding.in[i] <== in[i];
     }
+
+    // iterating the loops
+    component iterateLoops = IterateLoops();
     for (var i=0; i<64; i++) {
-        paddedData[i] <== addPadding.out[i] ;
-        out[i] <== addPadding.out[i] ;
+        iterateLoops.data[i] <== addPadding.out[i] ;
     }
+    for (var i=0; i<4; i++) {
+        out[i] <== iterateLoops.out[i] ;
+    }
+    
+    
 
 }
 
