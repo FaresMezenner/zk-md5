@@ -276,11 +276,22 @@ template AddPadding(length) {
     }
 
     // adding the size 
-    // since we know the size of our input can't surpass 55*8 = 440 bits, so it could fit in one byte
+    // since we know the size of our input can't surpass 55*8 = 440 bits, so it could fit in two bytes MAX
     // meaning the rest of the bytes of the 64 bits are just 0s (because if little endian representation)
-    
-    out[56] <== length*8;
-    for (var i = 56+1; i<64; i++) {
+    var size = length*8;
+    var startZeros;
+    if (size < 256) {
+        out[56] <== length*8;
+        startZeros = 56+1;
+    } else {
+
+        var lowOrderBytes = size % 256;
+        var highOrderBytes = size \ 256;
+        out[56] <== lowOrderBytes;  // because of little endian representation
+        out[57] <== highOrderBytes;
+        startZeros = 56+1+1;
+    }
+    for (var i = startZeros; i<64; i++) {
         out[i] <== 0;
     }
 
