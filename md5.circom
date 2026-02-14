@@ -223,13 +223,99 @@ template AddPadding(length) {
 
 }
 
+template F(i) {
+    signal input state[3];
+    signal output out;
+
+    if (i <= 15) {
+        component andBC = EmulatedBitwiseAnd(32);
+        andBC.x <== state[0];
+        andBC.y <== state[1];
+        component notB = EmulatedBitwiseNot(32);
+        notB.x <== state[0];
+        component andDnotB =  EmulatedBitwiseAnd(32);
+        andDnotB.x <== state[2];
+        andDnotB.y <== notB.out;
+
+        component or =  EmulatedBitwiseOr(32);
+        or.x <== andDnotB.out;
+        or.y <== andBC.out;
+
+        out <== or.out;
+
+    } else if (i<=31) {
+
+        component andBD = EmulatedBitwiseAnd(32);
+        andBD.x <== state[0];
+        andBD.y <== state[2];
+        component notD = EmulatedBitwiseNot(32);
+        notD.x <== state[2];
+        component andCnotD =  EmulatedBitwiseAnd(32);
+        andCnotD.x <== state[1];
+        andCnotD.y <== notD.out;
+
+        component or =  EmulatedBitwiseOr(32);
+        or.x <== andCnotD.out;
+        or.y <== andBD.out;
+
+        out <== or.out;
+
+    } else if (i<=47) {
+        component xorBC = EmulatedBitwiseXor(32);
+        xorBC.x <== state[0];
+        xorBC.y <== state[1];
+        component xorBCD = EmulatedBitwiseXor(32);
+        xorBCD.x <== state[2];
+        xorBCD.y <== xorBC.out;
+
+        out <== xorBCD.out;
+    } else {
+
+        component notD = EmulatedBitwiseNot(32);
+        notD.x <== state[2];
+
+        component orBnotD =  EmulatedBitwiseOr(32);
+        orBnotD.x <== state[0];
+        orBnotD.y <== notD.out;
+
+
+        component xor =  EmulatedBitwiseXor(32);
+        xor.x <== orBnotD.out;
+        xor.y <== state[1];
+
+        out <== xor.out;
+
+
+    }
+
+}
+
+template RedBox() {
+    signal input in;
+    signal output out <== in;
+}
+
 
 // in this stage, this is just a placeholder for the Combine function
 template Combine() {
-    signal input state[4];
+    signal input stateWordA;
     signal input currentWord;
+    signal input outputF;
 
-    signal output out <== state[0];
+    component firstAdd = EmulatedAdd(32);
+    component secondAdd = EmulatedAdd(32);
+    firstAdd.x <== stateWordA;
+    firstAdd.y <== outputF;
+
+
+    secondAdd.x <== firstAdd.out;
+    secondAdd.y <== currentWord;
+
+    component redBox = RedBox();
+    redBox.in <== secondAdd.out;
+    
+
+    signal output out <== redBox.out;
 }
 
 
@@ -247,6 +333,7 @@ template IterateLoops() {
     var iterationsIndex[64] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 6, 11, 0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 5, 8, 11, 14, 1, 4, 7, 10, 13, 0, 3, 6, 9, 12, 15, 2, 0, 7, 14, 5, 12, 3, 10, 1, 8, 15, 6, 13, 4, 11, 2, 9];
 
     signal states[64][4];
+    component fs[64];
     component combines[64];
     for (var i = 0; i<64; i++) {
         if (i == 0) {
@@ -261,18 +348,31 @@ template IterateLoops() {
             states[i][0] <== states[i-1][3];
         }
 
-        combines[i] = Combine();
-        for (var j = 0; j<4; j++) {
+        fs[i] = F(i);
+        for (var j = 1; j<4; j++) {
 
             if (i == 0) {
 
-                combines[i].state[j] <== initialState[j];
+                fs[i].state[j-1] <== initialState[j];
+                
             } else {
 
-                combines[i].state[j] <== states[i-1][j];
+                fs[i].state[j-1] <== states[i-1][j];
             }
         }
+
+
+        combines[i] = Combine();
+        if (i == 0) {
+
+            combines[i].stateWordA <== initialState[0];
+            
+        } else {
+
+            combines[i].stateWordA <== states[i-1][0];
+        }
         combines[i].currentWord <== data[iterationsIndex[i]];
+        combines[i].outputF <== fs[i].out;
         states[i][1] <== combines[i].out;
 
 
