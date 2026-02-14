@@ -5,7 +5,6 @@ include "node_modules/circomlib/circuits/comparators.circom";
 include "node_modules/circomlib/circuits/multiplexer.circom";
 
 
-
 template RangeCheck(bits) {
     signal input in;
     // we use Num2Bits because internally it checks if the final result fits within the number of the bits
@@ -42,7 +41,45 @@ template EmulatedAdd(bits){
 
 
 
-template EmulatedBitShifting(bits) {
+template EmulatedMul(bits) {
+
+
+    // asserting that we can handle the emulation in circom
+    assert(bits\2<=254\2);
+
+    signal input x;
+    signal input y;
+    signal output out;
+
+
+    // range checking
+    component rangeCheckX = RangeCheck(bits);
+    component rangeCheckY = RangeCheck(bits);
+    rangeCheckX.in <== x;
+    rangeCheckY.in <== y;
+
+    // multiplying the numbers and turning them into {bits*2} bits, why? so we can remove the extra bits late, hence emulating the overflow
+    component n2b = Num2Bits(2*bits);
+    n2b.in <== x*y;
+
+
+
+    component b2n = Bits2Num(bits);
+
+    for (var i = 0; i<bits; i++) {
+        b2n.in[i] <== n2b.out[i];
+    }
+
+    out <== b2n.out;
+
+
+}
+
+
+
+
+
+template EmulatedLeftRotate(bits) {
 
     assert(bits<=254);
 
@@ -50,9 +87,31 @@ template EmulatedBitShifting(bits) {
     signal input shift;
     signal output out;
 
+    // getting bits representation AND the checking the range
+    component n2b = Num2Bits(bits);
+    n2b.in <== in;
 
-    component rangeCheckIn = RangeCheck(bits);
-    rangeCheckIn.in <== in;
+    // pre compute all the possible shifted values
+    component shiftedValuesCalcs[bits];
+    component shiftSelector = Multiplexer(1, 254);
+    for (var i = 0; i <bits; i++) {
+        shiftedValuesCalcs[i] = Bits2Num(bits);
+            
+        for (var j = 0; j < i; j++) {
+            shiftedValuesCalcs[i].in[j] <== n2b.out[bits-i+j];
+        }
+
+        for (var j = i; j < bits; j++) {
+            shiftedValuesCalcs[i].in[j] <== 0;
+        }
+
+        shiftSelector.inp[i][0] <== shiftedValuesCalcs[i].out;
+    }
+    for (var i = bits; i <254; i++) {
+
+        shiftSelector.inp[i][0] <== in;
+    }
+
 
     // pre compute all values of 2^{bits-1}, and for powers above bits-1, we just replace it with zero, because shifting with that amount will give zero amyways
     component powerSelector = Multiplexer(1, 254);
@@ -68,11 +127,15 @@ template EmulatedBitShifting(bits) {
 
     // the selector of what power of two to use
     powerSelector.sel <== shift;
-    out <== powerSelector.out[0]*in;
+    component firstPartCalc = EmulatedMul(bits);
+    firstPartCalc.x <== powerSelector.out[0];
+    firstPartCalc.y <== in;
+
+    // the selector of the second part
+    shiftSelector.sel <== shift;
+    out <== firstPartCalc.out + shiftSelector.out[0];
 
 }
-
-
 
 
 template EmulatedBitwiseAnd(bits) {
@@ -290,15 +353,41 @@ template F(i) {
 
 }
 
-template RedBox() {
-    signal input in;
-    signal output out <== in;
+template RedBox(i) {
+    signal input outputAdd;
+    signal input stateWordB;
+    //rotations list
+    var r[64] = [7, 12, 17, 22,  7, 12, 17, 22,  7, 12, 17, 22,  7, 12, 17, 22,
+     5,  9, 14, 20,  5,  9, 14, 20,  5,  9, 14, 20,  5,  9, 14, 20,
+     4, 11, 16, 23,  4, 11, 16, 23,  4, 11, 16, 23,  4, 11, 16, 23,
+     6, 10, 15, 21,  6, 10, 15, 21,  6, 10, 15, 21,  6, 10, 15, 21];
+
+    // constant values
+    var k[64] = [3614090360, 3905402710, 606105819, 3250441966, 4118548399, 1200080426, 2821735955, 4249261313, 1770035416, 2336552879, 4294925233, 2304563134, 1804603682, 4254626195, 2792965006, 1236535329, 4129170786, 3225465664, 643717713, 3921069994, 3593408605, 38016083, 3634488961, 3889429448, 568446438, 3275163606, 4107603335, 1163531501, 2850285829, 4243563512, 1735328473, 2368359562, 4294588738, 2272392833, 1839030562, 4259657740, 2763975236, 1272893353, 4139469664, 3200236656, 681279174, 3936430074, 3572445317, 76029189, 3654602809, 3873151461, 530742520, 3299628645, 4096336452, 1126891415, 2878612391, 4237533241, 1700485571, 2399980690, 4293915773, 2240044497, 1873313359, 4264355552, 2734768916, 1309151649, 4149444226, 3174756917, 718787259, 3951481745];
+
+    component addK = EmulatedAdd(32);
+    addK.x <== k[i];
+    addK.y <== outputAdd;
+
+    component shift = EmulatedLeftRotate(32);
+    shift.shift <== r[i];
+    shift.in <== addK.out;
+
+
+    component addB = EmulatedAdd(32);
+    addB.x <== shift.out;
+    addB.y <== stateWordB;
+
+
+
+    signal output out <== addB.out;
 }
 
 
 // in this stage, this is just a placeholder for the Combine function
-template Combine() {
+template Combine(i) {
     signal input stateWordA;
+    signal input stateWordB;
     signal input currentWord;
     signal input outputF;
 
@@ -306,13 +395,12 @@ template Combine() {
     component secondAdd = EmulatedAdd(32);
     firstAdd.x <== stateWordA;
     firstAdd.y <== outputF;
-
-
     secondAdd.x <== firstAdd.out;
     secondAdd.y <== currentWord;
 
-    component redBox = RedBox();
-    redBox.in <== secondAdd.out;
+    component redBox = RedBox(i);
+    redBox.outputAdd <== secondAdd.out;
+    redBox.stateWordB <== stateWordB;
     
 
     signal output out <== redBox.out;
@@ -320,7 +408,7 @@ template Combine() {
 
 
 template IterateLoops() {
-    signal input data[64];
+    signal input data[16];
     signal output out[4];
 
     var initialState[4] = [
@@ -362,14 +450,16 @@ template IterateLoops() {
         }
 
 
-        combines[i] = Combine();
+        combines[i] = Combine(i);
         if (i == 0) {
 
             combines[i].stateWordA <== initialState[0];
+            combines[i].stateWordB <== initialState[1];
             
         } else {
 
             combines[i].stateWordA <== states[i-1][0];
+            combines[i].stateWordB <== states[i-1][1];
         }
         combines[i].currentWord <== data[iterationsIndex[i]];
         combines[i].outputF <== fs[i].out;
@@ -379,11 +469,38 @@ template IterateLoops() {
 
     }
 
+    component finalAdds[4];
     for (var i = 0; i<4; i++) {
-        out[i] <== states[63][i];
+
+        finalAdds[i] = EmulatedAdd(32);
+        finalAdds[i].x <== initialState[i];
+        finalAdds[i].y <== states[63][i];
+        out[i] <== finalAdds[i].out;
     }
 }
 
+template ConvertToLittleEndian(bits) {
+
+    assert(bits%8 == 0);
+
+    signal input in;
+    signal output out;
+
+    component n2b = Num2Bits(bits);
+    component b2n = Bits2Num(bits);
+
+    n2b.in <== in;
+
+    for (var i =0; i<bits\8; i++) {
+        for (var j = 0; j<8; j++) {
+            b2n.in[i*8 + j] <== n2b.out[bits - (i+1)*8 + j ];
+        }
+    }
+
+    out <== b2n.out;
+
+
+}
 
 
 template MD5(length) {
@@ -392,7 +509,7 @@ template MD5(length) {
     assert(length < 56);
 
     signal input in[length];
-    signal output out[4];
+    signal output out;
 
     // sanity check on input
     component sanityChecks[length];
@@ -408,15 +525,24 @@ template MD5(length) {
         addPadding.in[i] <== in[i];
     }
 
+    // converting from bytes to 32 bits words
+    signal words[16];
+    for (var i=0; i<16; i++) {
+        words[i] <== addPadding.out[4*i] + addPadding.out[4*i + 1]*256 + addPadding.out[4*i + 2]*65536 + addPadding.out[4*i + 3]*16777216;
+    }
+
     // iterating the loops
     component iterateLoops = IterateLoops();
-    for (var i=0; i<64; i++) {
-        iterateLoops.data[i] <== addPadding.out[i] ;
+    for (var i=0; i<16; i++) {
+        iterateLoops.data[i] <== words[i] ;
     }
+    component toEndian[4];
     for (var i=0; i<4; i++) {
-        out[i] <== iterateLoops.out[i] ;
+        toEndian[i] = ConvertToLittleEndian(32);
+        toEndian[i].in <==iterateLoops.out[i];
     }
-    
+
+    out <== toEndian[3].out +  toEndian[2].out*(1<<32) + toEndian[1].out*(1<<64) + toEndian[0].out*(1<<96);
     
 
 }
